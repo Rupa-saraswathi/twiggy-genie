@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie · MCP Food Assistant</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 12px 20px; background: #1e293b; border-bottom: 1px solid #334155; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 18px; color: #fb923c; margin-right: auto; }
+    input, select, button { padding: 6px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 13px; }
+    button { background: #ea580c; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { background: #f97316; }
+    button.secondary { background: #334155; }
+    .main { flex: 1; display: grid; grid-template-columns: 1.4fr 1fr; overflow: hidden; }
+    .chat-col { display: flex; flex-direction: column; border-right: 1px solid #334155; height: 100%; overflow: hidden; }
+    .messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 14px; border-radius: 10px; max-width: 85%; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
+    .msg.user { background: #2563eb; align-self: flex-end; }
+    .msg.bot { background: #1e293b; border: 1px solid #334155; align-self: flex-start; }
+    .composer { display: flex; gap: 8px; padding: 12px; background: #1e293b; border-top: 1px solid #334155; }
+    .composer input { flex: 1; padding: 10px; font-size: 14px; }
+    .side-col { display: flex; flex-direction: column; overflow-y: auto; padding: 14px; gap: 14px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+    .card h3 { margin: 0 0 8px 0; font-size: 14px; color: #cbd5e1; }
+    pre { margin: 0; font-size: 12px; background: #0f172a; padding: 8px; border-radius: 6px; overflow-x: auto; color: #93c5fd; }
+    .cart-item { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; border-bottom: 1px solid #334155; }
+    .badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #166534; color: #bbf7d0; }
+    .badge.warn { background: #991b1b; color: #fecaca; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Twiggy Genie</h1>
+    <select id="city">
+      <option>Hyderabad</option><option>Bengaluru</option><option>Mumbai</option>
+      <option>Delhi</option><option>Chennai</option><option>Pune</option>
+    </select>
+    <select id="diet">
+      <option value="veg">Veg</option><option value="jain">Jain</option>
+      <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-Veg</option>
+    </select>
+    <input id="allergens" placeholder="Allergens (e.g. peanuts)" value="peanuts" />
+    <button onclick="getToken()">Start Session</button>
+    <span id="status" class="badge warn">No token</span>
+  </header>
+
+  <div class="main">
+    <div class="chat-col">
+      <div class="messages" id="messages">
+        <div class="msg bot">Click <b>Start Session</b> above, then try:<br/>• "order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"<br/>• "show my cart"<br/>• "preview order" / "place order"</div>
+      </div>
+      <div class="composer">
+        <input id="prompt" placeholder="Ask Twiggy Genie..." onkeydown="if(event.key==='Enter') sendChat()" />
+        <button onclick="sendChat()">Send</button>
+      </div>
+    </div>
+
+    <div class="side-col">
+      <div class="card">
+        <h3>Live Cart <button class="secondary" style="float:right;padding:2px 8px" onclick="refreshCart()">Refresh</button></h3>
+        <div id="cart-items">Empty</div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+          <strong id="cart-total">Total: ₹0</strong>
+          <button onclick="previewAndPlace('preview')">Preview</button>
+          <button id="placeBtn" onclick="previewAndPlace('place')" disabled>Place Order</button>
+        </div>
+        <div id="order-status" style="margin-top:8px;font-size:12px;color:#86efac"></div>
+      </div>
+
+      <div class="card">
+        <h3>Visible MCP Tool Calls</h3>
+        <pre id="tool-log">No tool calls yet.</pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let token = "";
+    let lastConfId = "";
+
+    function addMsg(text, who) {
+      const div = document.createElement("div");
+      div.className = "msg " + who;
+      div.textContent = text;
+      const box = document.getElementById("messages");
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function getToken() {
+      const diet = document.getElementById("diet").value;
+      const city = document.getElementById("city").value;
+      const allergens = document.getElementById("allergens").value.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await fetch("/api/eval/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ diet, city, allergens, budget: 500 })
+      });
+      const data = await res.json();
+      token = data.token;
+      const st = document.getElementById("status");
+      st.textContent = `${city} · ${diet}`;
+      st.className = "badge";
+      addMsg(`Session started for ${city} (${diet}, no ${allergens.join(", ") || "allergens"}).`, "bot");
+      refreshCart();
+    }
+
+    async function sendChat() {
+      if (!token) { alert("Click Start Session first!"); return; }
+      const inp = document.getElementById("prompt");
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      addMsg(text, "user");
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+        body: JSON.stringify({ message: text })
+      });
+      const data = await res.json();
+      addMsg(data.reply || JSON.stringify(data), "bot");
+      document.getElementById("tool-log").textContent = JSON.stringify(data.tool_calls || [], null, 2);
+      refreshCart();
+    }
+
+    async function refreshCart() {
+      if (!token) return;
+      const res = await fetch("/api/cart", { headers: { "Authorization": "Bearer " + token } });
+      const data = await res.json();
+      const box = document.getElementById("cart-items");
+      if (!data.items || !data.items.length) {
+        box.textContent = "Empty";
+      } else {
+        box.innerHTML = data.items.map(i => `<div class="cart-item"><span>${i.name} × ${i.quantity}</span><span>₹${i.line_total}</span></div>`).join("");
+      }
+      document.getElementById("cart-total").textContent = `Total: ₹${data.total || 0}`;
+    }
+
+    async function previewAndPlace(mode) {
+      if (!token) return;
+      if (mode === "preview") {
+        const res = await fetch("/api/preview", { method: "POST", headers: { "Authorization": "Bearer " + token } });
+        const data = await res.json();
+        document.getElementById("tool-log").textContent = JSON.stringify([{ tool: "preview_order", result: data }], null, 2);
+        if (data.ok) {
+          lastConfId = data.confirmation_id;
+          document.getElementById("placeBtn").disabled = false;
+          document.getElementById("order-status").textContent = `Ready! confirmation_id: ${lastConfId}`;
+        } else {
+          document.getElementById("order-status").textContent = data.error;
+        }
+      } else {
+        const res = await fetch("/api/place", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+          body: JSON.stringify({ confirmation_id: lastConfId })
+        });
+        const data = await res.json();
+        document.getElementById("tool-log").textContent = JSON.stringify([{ tool: "place_order", result: data }], null, 2);
+        document.getElementById("order-status").textContent = data.ok ? `Order ${data.order_id} PLACED!` : data.error;
+        document.getElementById("placeBtn").disabled = true;
+        refreshCart();
+      }
+    }
+  </script>
+</body>
+</html>
